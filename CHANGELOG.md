@@ -7,6 +7,26 @@ changes the app (documentation-only PRs may be skipped).
 
 ## [Unreleased]
 
+## [PR #10] - 2026-12-04: Result image layout
+
+### Changed
+- The downloaded result image is laid out like a standings board: the tournament name at the top left (with the
+  stage and page in grey after it, when there are several) and the tournament's date at the top right. Below,
+  each row shows the deck picture on the left and "rank. name" on the right, in boxes that alternate black and
+  white, on a light background.
+- A player without a deck picture gets a dark bar with the deck name instead.
+- Deck pictures are drawn at their stored size, so the image is now 1516 px wide.
+
+## [PR #9] - 2026-11-27: Deck pictures
+
+### Added
+- A **deck picture** for each deck name: pick an image, drag and pinch to crop it to a wide strip. It is saved in
+  a library keyed by deck name and reused in every tournament.
+- The downloaded result image draws the picture as the background of the player's row.
+
+### Changed
+- The result image only shows the final standing, player name and deck name.
+
 ## [PR #7] - 2026-11-27: Late players between Swiss rounds
 
 ### Added
