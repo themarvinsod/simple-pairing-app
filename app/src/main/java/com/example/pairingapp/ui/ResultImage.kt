@@ -4,11 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaScannerConnection
 import android.os.Build
@@ -24,32 +21,40 @@ import java.util.Locale
 
 /** Draws a standings table as a PNG (no views involved) and saves it to the Pictures folder. */
 object ResultImage {
-    private const val W = 1080
-    private const val PAD = 40f
-    private const val ROW_H = 100f // = DeckImages.BANNER_H so a stored picture matches the row
-    private const val GAP = 12f
-    private const val DECK_MAX_W = 380f // widest the deck name on the right may get
+    private const val PAD = 28f
+    private const val BANNER_W = 1000f // = DeckImages.BANNER_W so a stored picture is drawn 1:1
+    private const val ROW_H = 100f // = DeckImages.BANNER_H
+    private const val NAME_W = 460f
+    private const val GAP = 8f
+    private const val HEAD_H = 96f
+    private const val W = (PAD * 2 + BANNER_W + GAP + NAME_W).toInt()
 
-    private const val BG = 0xFF0E1128.toInt()
-    private const val CARD = 0xFF1C2040.toInt()
-    private const val TEXT = 0xFFEDEFFF.toInt()
-    private const val MUTED = 0xFF9DA1C4.toInt()
-    private const val GOLD = 0xFFFFC857.toInt()
-    private const val VIOLET = 0xFF8B6CFF.toInt()
-    private val MEDAL = intArrayOf(0xFFFFC857.toInt(), 0xFFC4CAD8.toInt(), 0xFFD8925B.toInt())
+    private const val BG = 0xFFEFEFEF.toInt()
+    private const val INK = 0xFF000000.toInt()
+    private const val PAPER = 0xFFFFFFFF.toInt()
+    private const val MUTED = 0xFF555555.toInt()
+    private const val EMPTY = 0xFF2B2B2B.toInt()
 
-    private fun paint(size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
+    private fun paint(size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT, italic: Boolean = false) =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size
             this.color = color
             textAlign = align
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            typeface = Typeface.create(
+                Typeface.DEFAULT,
+                when {
+                    bold && italic -> Typeface.BOLD_ITALIC
+                    bold -> Typeface.BOLD
+                    italic -> Typeface.ITALIC
+                    else -> Typeface.NORMAL
+                }
+            )
         }
 
     /** Shortens [s] with "..." so it fits in [maxWidth] pixels. */
     private fun fit(s: String, p: Paint, maxWidth: Float): String {
         if (p.measureText(s) <= maxWidth) return s
-        val n = p.breakText(s, true, maxWidth - p.measureText("..."), null)
+        val n = p.breakText(s, true, (maxWidth - p.measureText("...")).coerceAtLeast(0f), null)
         return s.take(n).trimEnd() + "..."
     }
 
@@ -66,81 +71,85 @@ object ResultImage {
         }
     }
 
-    /** [rows] is one page; [totalPlayers] and [pageLabel] describe the whole result it belongs to. */
+    /** Faint halftone dots that grow toward the bottom-right corner. */
+    private fun drawDots(c: Canvas, w: Float, h: Float) {
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22000000 }
+        val step = 14f
+        var y = step / 2
+        while (y < h) {
+            var x = step / 2
+            while (x < w) {
+                val t = ((x / w) * 0.6f + (y / h) * 0.4f - 0.45f) / 0.55f
+                if (t > 0f) c.drawCircle(x, y, 2.6f * t.coerceAtMost(1f), dot)
+                x += step
+            }
+            y += step
+        }
+    }
+
+    /**
+     * [rows] is one page; [pageLabel] says which page of the whole result it is.
+     * Layout: tournament title top-left, [date] top-right, then one row per player with the deck
+     * picture on the left and "rank. name" on the right in alternating black and white boxes.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun render(
         tournamentName: String, stageLabel: String?, rows: List<Standing>, totalPlayers: Int, pageLabel: String?,
-        deckImages: Map<String, Bitmap> = emptyMap() // player id -> cropped deck picture
+        deckImages: Map<String, Bitmap> = emptyMap(), // player id -> cropped deck picture
+        date: Long = System.currentTimeMillis()
     ): Bitmap {
-        val headH = 250f
-        val tableTop = headH + 20f
-        val colHeadH = 10f
-        val height = (tableTop + colHeadH + rows.size * (ROW_H + GAP) + 70f).toInt()
+        val height = (HEAD_H + rows.size * (ROW_H + GAP) - GAP + PAD).toInt()
         val bmp = Bitmap.createBitmap(W, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(BG)
+        drawDots(c, W.toFloat(), height.toFloat())
 
-        // Title banner
-        val banner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, W.toFloat(), headH, 0xFF4B2FC4.toInt(), VIOLET, Shader.TileMode.CLAMP)
+        // Header: title (plus stage / page, if any) on the left, date on the right.
+        val datePaint = paint(30f, INK, italic = true, align = Paint.Align.RIGHT)
+        val dateText = SimpleDateFormat("d MMMM yyyy", Locale.getDefault()).format(Date(date))
+        c.drawText(dateText, W - PAD, 48f, datePaint)
+        val titlePaint = paint(48f, INK, bold = true)
+        val subPaint = paint(30f, MUTED)
+        val sub = listOfNotNull(stageLabel, pageLabel).joinToString("  -  ").takeIf { it.isNotEmpty() }
+        val leftW = W - 2 * PAD - datePaint.measureText(dateText) - 40f
+        val subW = sub?.let { subPaint.measureText("   $it") } ?: 0f
+        val title = fit(tournamentName, titlePaint, (leftW - subW).coerceAtLeast(leftW / 2))
+        c.drawText(title, PAD, 62f, titlePaint)
+        if (sub != null) {
+            val x = PAD + titlePaint.measureText(title)
+            c.drawText(fit("   $sub", subPaint, leftW - (x - PAD)), x, 62f, subPaint)
         }
-        c.drawRoundRect(RectF(0f, -60f, W.toFloat(), headH), 60f, 60f, banner)
-        c.drawText(fit(tournamentName, paint(64f, 0xFFFFFFFF.toInt(), true), W - 2 * PAD), PAD, 120f, paint(64f, 0xFFFFFFFF.toInt(), true))
-        val sub = listOfNotNull(stageLabel, "$totalPlayers players", pageLabel).joinToString("  -  ")
-        c.drawText(fit(sub, paint(34f, 0xFFE6DEFF.toInt()), W - 2 * PAD), PAD, 185f, paint(34f, 0xFFE6DEFF.toInt()))
-        val nameX = PAD + 80f
-        val nameW = W - PAD - 40f - nameX
 
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CARD }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 2f; color = 0x808B6CFF.toInt()
-        }
-        val goldStroke = Paint(strokePaint).apply { color = GOLD; strokeWidth = 4f }
         val picPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val namePaint = paint(40f, TEXT, true)
-        val deckPaint = paint(32f, MUTED, false, Paint.Align.RIGHT)
-        val badgeText = paint(28f, 0xFF000000.toInt(), true, Paint.Align.CENTER)
-        val badgeTextLight = paint(28f, TEXT, true, Paint.Align.CENTER)
+        val emptyPaint = Paint().apply { color = EMPTY }
+        val emptyText = paint(36f, 0xFFBBBBBB.toInt(), bold = true)
+        val darkBox = Paint().apply { color = INK }
+        val lightBox = Paint().apply { color = PAPER }
+        val onDark = paint(54f, PAPER, bold = true)
+        val onLight = paint(54f, INK, bold = true)
+        val nameX = PAD + BANNER_W + GAP
 
-        val shadow = 0xFF000000.toInt()
-        fun onPicture(p: Paint, color: Int = p.color) = Paint(p).apply { setShadowLayer(6f, 0f, 2f, shadow); this.color = color }
-        val nameOn = onPicture(namePaint, 0xFFFFFFFF.toInt())
-        val deckOn = onPicture(deckPaint, 0xFFE6E8F7.toInt())
-        val badgeOn = onPicture(badgeTextLight)
-        val scrim = Paint().apply { color = 0x66000000 }
-
-        var y = tableTop + colHeadH
+        var y = HEAD_H
         for (s in rows) {
-            val rect = RectF(PAD, y, W - PAD, y + ROW_H)
-            // A deck picture fills the whole row; the text is drawn over it on a light dark veil.
+            // Deck picture on the left; without one, a dark bar showing the deck name instead.
+            val banner = RectF(PAD, y, PAD + BANNER_W, y + ROW_H)
             val pic = deckImages[s.player.id]
-            if (pic != null) {
-                c.save()
-                c.clipPath(Path().apply { addRoundRect(rect, 26f, 26f, Path.Direction.CW) })
-                c.drawBitmap(pic, coverRect(pic, rect), rect, picPaint)
-                c.drawRect(rect, scrim)
-                c.restore()
-            } else c.drawRoundRect(rect, 26f, 26f, cardPaint)
-            c.drawRoundRect(rect, 26f, 26f, if (s.note == "Champion") goldStroke else strokePaint)
+            if (pic != null) c.drawBitmap(pic, coverRect(pic, banner), banner, picPaint)
+            else {
+                c.drawRect(banner, emptyPaint)
+                s.deck.takeIf { it.isNotBlank() }?.let {
+                    c.drawText(fit(it, emptyText, BANNER_W - 48f), banner.left + 24f, banner.centerY() + 13f, emptyText)
+                }
+            }
 
-            val cy = y + ROW_H / 2
-            val top3 = s.rank <= 3
-            val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (top3) MEDAL[s.rank - 1] else if (pic != null) 0xCC2A2358.toInt() else 0x338B6CFF }
-            c.drawCircle(PAD + 40f, cy, 26f, badge)
-            c.drawText(s.rank.toString(), PAD + 40f, cy + 10f, if (top3) badgeText else if (pic != null) badgeOn else badgeTextLight)
-
-            // Only the player name (left), deck name (right) and, as the rank badge, the final standing are shown.
-            val np = if (pic != null) nameOn else namePaint
-            val dp = if (pic != null) deckOn else deckPaint
-            val deck = s.deck.takeIf { it.isNotBlank() }?.let { fit(it, dp, DECK_MAX_W) }
-            val deckW = deck?.let { dp.measureText(it) + 30f } ?: 0f
-            c.drawText(fit(s.player.name, np, nameW - deckW), nameX, cy + 14f, np)
-            if (deck != null) c.drawText(deck, nameX + nameW, cy + 11f, dp)
+            // Odd places get a black box with white text, even places the reverse.
+            val dark = s.rank % 2 == 1
+            val box = RectF(nameX, y, nameX + NAME_W, y + ROW_H)
+            c.drawRect(box, if (dark) darkBox else lightBox)
+            val tp = if (dark) onDark else onLight
+            c.drawText(fit("${s.rank}. ${s.player.name}", tp, NAME_W - 40f), box.left + 20f, box.centerY() + 19f, tp)
             y += ROW_H + GAP
         }
-
-        val foot = paint(24f, MUTED, false, Paint.Align.CENTER)
-        val stamp = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date())
-        c.drawText("Pairing App  -  $stamp", W / 2f, y + 40f, foot)
         return bmp
     }
 
