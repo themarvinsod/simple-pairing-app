@@ -551,6 +551,7 @@ class MainActivity : AppCompatActivity() {
         val multi = t.stages.size > 1
         val title = t.name
         val tid = t.id
+        val created = t.created
         val base = title.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifEmpty { "tournament" }
         val app = applicationContext
         // The standings are immutable snapshots, so drawing and PNG-encoding can run off the UI thread.
@@ -565,7 +566,7 @@ class MainActivity : AppCompatActivity() {
                     val label = if (pages.size > 1) "page ${i + 1}/${pages.size}" else null
                     val images = rows.mapNotNull { s -> DeckImages.loadFor(app, tid, s.player.id, s.deck, maxW = 1000)?.let { s.player.id to it } }.toMap()
                     val bmp = runCatching {
-                        ResultImage.render(title, if (multi) r.label else null, rows, r.standings.size, label, images)
+                        ResultImage.render(title, if (multi) r.label else null, rows, r.standings.size, label, images, created)
                     }.getOrNull() // includes OutOfMemoryError
                     images.values.forEach { it.recycle() }
                     if (bmp != null) {
